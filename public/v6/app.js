@@ -23,6 +23,8 @@ const UTT = { recommend: '메뉴 추천해 줘', decaf: '디카페인 보여줘'
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => [...el.querySelectorAll(s)];
+// GTM/GA4 분석 이벤트. 메뉴·수량·금액·결제 수단 종류만 보내고, 전화번호 등 개인정보는 보내지 않는다.
+const track = (event, params = {}) => { try { (window.dataLayer = window.dataLayer || []).push({ event, ...params }); } catch {} };
 const won = (n) => n.toLocaleString('ko-KR') + '원';
 const icon = (n) => `<i data-lucide="${n}"></i>`;
 const icons = () => window.lucide?.createIcons();
@@ -265,7 +267,7 @@ function show(name) {
   screen.innerHTML = VIEWS[name]();
   if (name === 'menu') syncMenu();
   if (name === 'opt') syncOpt();
-  if (name === 'review') syncReview();
+  if (name === 'review') { syncReview(); track('begin_checkout', { item_count: count(), value: total() }); }
   if (name === 'start') orbitTick();
   if (name === 'done') later(reset, 20000);
   renderVoice();
@@ -296,8 +298,9 @@ function reset() { dlg.close(); S = fresh(); armIdle(); nav('start'); }
 
 /* ---------- 주문 ---------- */
 // 온도가 둘이면 직접 고르게 비워 둔다
-function openOpt(pid, extra = {}) { S.opt = { pid, temp: P[pid].temps.length === 1 ? P[pid].temps[0] : null, qty: 1, opts: {}, ...extra }; show('opt'); }
+function openOpt(pid, extra = {}) { track('view_item', { item_id: pid, item_name: P[pid].name }); S.opt = { pid, temp: P[pid].temps.length === 1 ? P[pid].temps[0] : null, qty: 1, opts: {}, ...extra }; show('opt'); }
 function add({ pid, temp, qty, opts = {} }) {
+  track('add_to_cart', { item_id: pid, item_name: P[pid].name, temp: temp || '', quantity: qty, source: S.voice ? 'voice' : 'touch' });
   const same = S.items.find((i) => i.pid === pid && i.temp === temp && JSON.stringify(chosen(i.pid, i.opts)) === JSON.stringify(chosen(pid, opts)));
   if (same) same.qty = Math.min(9, same.qty + qty);
   else S.items.push({ id: ++S.uid, pid, temp, opts: { ...opts }, qty, unit: unit(pid, temp, opts) });
@@ -319,6 +322,7 @@ fetch('/api/payment-methods').then((r) => r.json()).catch(() => fetch('/data/pay
 
 async function pay(id) {
   S.method = methods.find((m) => m.id === id);
+  track('add_payment_info', { payment_type: id });
   S.key ||= crypto.randomUUID();
   S.attempt += 1;
   show('proc');
@@ -330,7 +334,7 @@ async function pay(id) {
       r = await (await fetch(`/api/pay/${r.txId}`)).json();
     }
     await new Promise((ok) => setTimeout(ok, Math.max(0, 3200 - (Date.now() - started)))); // 컵 모션이 끝날 시간
-    if (r.status === 'approved') { orderNo += 1; return nav('done'); }
+    if (r.status === 'approved') { track('purchase', { transaction_id: r.txId, value: total(), item_count: count(), payment_type: id }); orderNo += 1; return nav('done'); }
     failDialog(r.reason || '결제가 완료되지 않았어요.', r.solution || '결제 수단을 확인한 후 다시 시도해 주세요.');
   } catch {
     // 결과 불명: 같은 key를 유지해 중복 결제를 막고, 자동 초기화도 하지 않는다
@@ -339,6 +343,7 @@ async function pay(id) {
   }
 }
 function failDialog(reason, solution) {
+  track('payment_fail', { payment_type: S.method?.id, reason });
   show('pay');
   open(`<h2>${icon('circle-alert')} ${reason}</h2><p>${solution}</p><div class="pair"><button class="btn btn-secondary" data-a="close">다른 결제 수단</button><button class="btn btn-primary" data-a="pay" data-v="${S.method.id}">다시 시도하기</button></div>`);
 }
@@ -419,6 +424,7 @@ const A = {
   home: () => (S.items.length ? open('<h2>주문을 끝낼까요?</h2><p>담은 메뉴가 모두 지워져요.</p><div class="pair"><button class="btn btn-primary" data-a="close">계속 주문하기</button><button class="btn btn-secondary" data-a="reset">주문 종료하기</button></div>') : reset()),
   reset, close: () => { dlg.close(); if (warning) armIdle(); },
   extend: () => {
+    track('session_extend');
     armIdle();
     const p = $('.session p');
     p.textContent = '주문 시간을 연장했어요.';
@@ -426,8 +432,8 @@ const A = {
   },
   cat: (v) => { S.cat = +v; S.sub = 0; nav('menu'); },
   center: (v) => { openOpt(v); },
-  startVoice: () => { S.cat = 1; S.sub = 0; S.voice = null; show('menu'); V({}); live.start(); },
-  voice: () => { if (S.voice) endVoice(); else { V({}); live.start(); } },
+  startVoice: () => { track('voice_start', { from: 'home' }); S.cat = 1; S.sub = 0; S.voice = null; show('menu'); V({}); live.start(); },
+  voice: () => { if (S.voice) endVoice(); else { track('voice_start', { from: 'menu' }); V({}); live.start(); } },
   endVoice,
   selCat: (v) => selCat(+v),
   selSub: (v) => { S.sub = +v; syncMenu(); },
@@ -478,6 +484,7 @@ function armIdle() {
     let left = GRACE_S;
     endVoice();
     const warn = () => open(`<h2 class="cart-modal">아직 주문 중이신가요?</h2><p>계속 주문하기를 누르면 선택한 메뉴가 그대로 유지돼요.</p><p class="cap">${left}초 후 주문 내역이 초기화됩니다.</p><div class="pair"><button class="btn btn-secondary" data-a="reset">주문 종료하기</button><button class="btn btn-primary" data-a="close">계속 주문하기</button></div>`);
+    track('session_idle_warning');
     warn();
     idle = setInterval(() => { left -= 1; if (left <= 0) reset(); else warn(); }, 1000);
   }, IDLE_MS);
