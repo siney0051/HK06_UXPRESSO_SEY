@@ -430,13 +430,13 @@ const A = {
     p.textContent = '주문 시간을 연장했어요.';
     later(() => { p.textContent = IDLE_COPY; }, 2000);
   },
-  cat: (v) => { S.cat = +v; S.sub = 0; nav('menu'); },
+  cat: (v) => { track('select_category', { category_name: CATS[+v], subcategory_name: '', from: 'home' }); S.cat = +v; S.sub = 0; nav('menu'); },
   center: (v) => { openOpt(v); },
   startVoice: () => { track('voice_start', { from: 'home' }); S.cat = 1; S.sub = 0; S.voice = null; show('menu'); V({}); live.start(); },
   voice: () => { if (S.voice) endVoice(); else { track('voice_start', { from: 'menu' }); V({}); live.start(); } },
   endVoice,
-  selCat: (v) => selCat(+v),
-  selSub: (v) => { S.sub = +v; syncMenu(); },
+  selCat: (v) => { track('select_category', { category_name: CATS[+v], subcategory_name: '', from: 'menu' }); selCat(+v); },
+  selSub: (v) => { track('select_category', { category_name: CATS[S.cat], subcategory_name: SUBS[S.cat][+v]?.n || '', from: 'sub' }); S.sub = +v; syncMenu(); },
   open: (v) => openOpt(v),
   menu: () => { S.opt = null; show('menu'); },
   temp: (v) => { S.opt.temp = v; syncOpt(); },
