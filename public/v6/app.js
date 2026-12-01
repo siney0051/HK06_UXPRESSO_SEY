@@ -346,7 +346,11 @@ async function pay(id) {
       r = await (await fetch(`/api/pay/${r.txId}`)).json();
     }
     await new Promise((ok) => setTimeout(ok, Math.max(0, 3200 - (Date.now() - started)))); // 컵 모션이 끝날 시간
-    if (r.status === 'approved') { track('purchase', { transaction_id: r.txId, value: total(), item_count: count(), payment_type: id, duration_sec: ord ? secs(ord.t0) : '', touch_count: ord ? ord.touches : '' }); if (ord) ord.done = true; orderNo += 1; return nav('done'); }
+    if (r.status === 'approved') {
+      // GA4 쇼핑 보고서용: 무엇을 몇 개, 얼마에 샀는지(items). 이전 값이 남지 않게 ecommerce를 먼저 비운다.
+      const items = S.items.map((i) => ({ item_id: i.pid, item_name: P[i.pid].name, item_variant: i.temp || '', price: i.unit, quantity: i.qty }));
+      try { (window.dataLayer = window.dataLayer || []).push({ ecommerce: null }); } catch {}
+      track('purchase', { transaction_id: r.txId, value: total(), item_count: count(), payment_type: id, duration_sec: ord ? secs(ord.t0) : '', touch_count: ord ? ord.touches : '', ecommerce: { transaction_id: r.txId, value: total(), currency: 'KRW', items } }); if (ord) ord.done = true; orderNo += 1; return nav('done'); }
     failDialog(r.reason || '결제가 완료되지 않았어요.', r.solution || '결제 수단을 확인한 후 다시 시도해 주세요.');
   } catch {
     // 결과 불명: 같은 key를 유지해 중복 결제를 막고, 자동 초기화도 하지 않는다
